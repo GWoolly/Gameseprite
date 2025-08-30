@@ -25,67 +25,105 @@ jobs:
         import os
         import re
         import glob
+        import sys
+        import traceback
         
-        print("Starting Lua file processing...")
-        
-        # Create processed directory
-        os.makedirs("processed_lua", exist_ok=True)
-        
-        def process_lua_file(input_file, output_file):
-            print(f"Processing: {input_file} -> {output_file}")
+        try:
+            print("Starting Lua file processing...")
+            print("Current directory:", os.getcwd())
+            print("Directory contents:", os.listdir('.'))
             
-            with open(input_file, 'r', encoding='utf-8') as f:
-                lines = f.readlines()
+            # Create processed directory
+            os.makedirs("processed_lua", exist_ok=True)
+            print("Created processed_lua directory")
             
-            processed_lines = []
-            
-            for line in lines:
-                # Check for utilities require pattern
-                require_pattern = r'require\s*[\(\'\"]\s*utilities\.([^\'\"]+)[\'\"][\)]?'
-                match = re.search(require_pattern, line)
+            def process_lua_file(input_file, output_file):
+                print(f"Processing: {input_file} -> {output_file}")
                 
-                if match:
-                    utility_name = match.group(1)
-                    utility_file = f"utilities/{utility_name}.lua"
-                    print(f"Found require line: {line.strip()}")
-                    print(f"Looking for utility: {utility_file}")
+                try:
+                    with open(input_file, 'r', encoding='utf-8') as f:
+                        lines = f.readlines()
+                    print(f"Read {len(lines)} lines from {input_file}")
+                except Exception as e:
+                    print(f"Error reading {input_file}: {e}")
+                    return
+                
+                processed_lines = []
+                
+                for i, line in enumerate(lines):
+                    # Check for utilities require pattern - more flexible regex
+                    require_patterns = [
+                        r'require\s*\(\s*[\'\"]\s*utilities\.([^\'\"]+)\s*[\'\"]\s*\)',  # require("utilities.name")
+                        r'require\s*[\'\"]\s*utilities\.([^\'\"]+)\s*[\'\"]',             # require"utilities.name"
+                    ]
                     
-                    if os.path.isfile(utility_file):
-                        print(f"Found utility file: {utility_file}")
-                        
-                        # Read utility content
-                        with open(utility_file, 'r', encoding='utf-8') as uf:
-                            utility_content = uf.read().strip()
-                        
-                        # Create replacement - wrap in IIFE
-                        replacement = f"(function()\n{utility_content}\nend)()"
-                        
-                        # Replace the require part while preserving the rest of the line
-                        new_line = re.sub(require_pattern, replacement, line)
-                        processed_lines.append(new_line)
-                        print("Replaced with inline function")
-                    else:
-                        print(f"Utility file not found: {utility_file} - keeping original line")
+                    matched = False
+                    for pattern in require_patterns:
+                        match = re.search(pattern, line)
+                        if match:
+                            utility_name = match.group(1)
+                            utility_file = f"utilities/{utility_name}.lua"
+                            print(f"Line {i+1}: Found require for utilities.{utility_name}")
+                            
+                            if os.path.isfile(utility_file):
+                                print(f"Found utility file: {utility_file}")
+                                
+                                try:
+                                    with open(utility_file, 'r', encoding='utf-8') as uf:
+                                        utility_content = uf.read().strip()
+                                    
+                                    # Create replacement - wrap in IIFE
+                                    replacement = f"(function()\n{utility_content}\nend)()"
+                                    
+                                    # Replace the require part while preserving the rest of the line
+                                    new_line = re.sub(pattern, replacement, line)
+                                    processed_lines.append(new_line)
+                                    print(f"Replaced require with inline function")
+                                    matched = True
+                                    break
+                                except Exception as e:
+                                    print(f"Error reading utility file {utility_file}: {e}")
+                                    processed_lines.append(line)
+                                    matched = True
+                                    break
+                            else:
+                                print(f"Utility file not found: {utility_file}")
+                                processed_lines.append(line)
+                                matched = True
+                                break
+                    
+                    if not matched:
                         processed_lines.append(line)
-                else:
-                    # Line doesn't contain utilities require - copy as-is
-                    processed_lines.append(line)
+                
+                # Write processed file
+                try:
+                    with open(output_file, 'w', encoding='utf-8') as f:
+                        f.writelines(processed_lines)
+                    print(f"Wrote processed file: {output_file}")
+                except Exception as e:
+                    print(f"Error writing {output_file}: {e}")
             
-            # Write processed file
-            with open(output_file, 'w', encoding='utf-8') as f:
-                f.writelines(processed_lines)
-        
-        # Process all .lua files in root directory
-        lua_files = glob.glob("*.lua")
-        for lua_file in lua_files:
-            if os.path.isfile(lua_file):
-                print(f"=== Processing {lua_file} ===")
-                output_file = f"processed_lua/{lua_file}"
-                process_lua_file(lua_file, output_file)
-                print(f"=== Completed {lua_file} ===")
-                print()
-        
-        print("Lua processing completed!")
+            # Process all .lua files in root directory
+            lua_files = glob.glob("*.lua")
+            print(f"Found {len(lua_files)} Lua files: {lua_files}")
+            
+            if not lua_files:
+                print("No .lua files found in root directory")
+            
+            for lua_file in lua_files:
+                if os.path.isfile(lua_file):
+                    print(f"=== Processing {lua_file} ===")
+                    output_file = f"processed_lua/{lua_file}"
+                    process_lua_file(lua_file, output_file)
+                    print(f"=== Completed {lua_file} ===")
+                    print()
+            
+            print("Lua processing completed successfully!")
+            
+        except Exception as e:
+            print(f"Error in Lua processing: {e}")
+            traceback.print_exc()
+            sys.exit(1)
         EOF
         
     - name: Create release folder
