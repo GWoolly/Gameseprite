@@ -105,5 +105,5 @@ jobs:
       uses: actions/upload-artifact@v4
       with:
         name: SpriteLink
-        path: SpriteLink.zip
+        path: SpriteLink/
         retention-days: 90
