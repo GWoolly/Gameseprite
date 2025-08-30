@@ -69,8 +69,205 @@ jobs:
                             # Read utility content and escape it properly
                             utility_content=$(cat "$utility_file")
                             
-                            # Create the replacement pattern - wrap in IIFE
-                            replacement="(function()"$'\n'"$utility_content"$'\n'"end)()"
+                            # Create the replacement pattern - wrap in IIFE that returns the module
+                            # This handles utilities that have return statements at the end
+                            replacement="(function()"
+                            
+                            # Find the require pattern in the line and replace just that part
+                            # This preserves variable assignments like "local json = require(...)"
+                            
+                            # Handle require with parentheses
+                            if echo "$line" | grep -qE "require[[:space:]]*\([[:space:]]*['\"]utilities\."; then
+                                new_line=$(echo "$line" | sed -E "s/require[[:space:]]*\([[:space:]]*['\"]utilities\.[^'\"]+['\"][[:space:]]*\)/$replacement/")
+                            # Handle require without parentheses  
+                            else
+                                new_line=$(echo "$line" | sed -E "s/require[[:space:]]*['\"]utilities\.[^'\"]+['\"]/$replacement/")
+                            fi
+                            
+                            echo "Replaced with inline function"
+                            echo "$new_line" >> "$output_file"
+                        else
+                            echo "Utility file not found: $utility_file - keeping original line"
+                            echo "$line" >> "$output_file"
+                        fi
+                    else
+                        echo "Could not extract utility name - keeping original line"
+                        echo "$line" >> "$output_file"
+                    fi
+                else
+                    # Line doesn't contain utilities require - copy as-is
+                    echo "$line" >> "$output_file"
+                fi
+            done < "$temp_file"
+            
+            rm -f "$temp_file"
+        }
+        
+        # Process all .lua files in the root directory
+        for lua_file in *.lua; do
+            if [[ -f "$lua_file" ]]; then
+                echo "=== Processing $lua_file ==="
+                output_file="processed_lua/$lua_file"
+                > "$output_file"  # Clear output file
+                process_lua_file "$lua_file" "$output_file"
+                echo "=== Completed $lua_file ==="
+                echo
+            fi
+        done
+        
+        echo "Lua processing completed!"
+        
+    - name: Create release folder
+      run: |
+        #!/bin/bash
+        set -e
+        
+        echo "Creating release folder structure..."
+        
+        # Create the release directory
+        mkdir -p SpriteLink
+        
+        # Copy all files except excluded ones
+        echo "Copying files to release folder..."
+        
+        # Use find to copy files, excluding specific patterns
+        find . -type f \
+          ! -path "./.git/*" \
+          ! -path "./.github/*" \
+          ! -path "./.vscode/*" \
+          ! -path "./utilities/*" \
+          ! -path "./processed_lua/*" \
+          ! -name "*.zip" \
+          ! -name "*.log" \
+          ! -name "*.tmp" \
+          ! -name "*.bak" \
+          ! -name ".*" \
+          -exec cp {} SpriteLink/ \;
+        
+        echo "Replacing root Lua files with processed versions..."
+        
+        # Replace .lua files in release folder with processed versions
+        if ls processed_lua/*.lua 1> /dev/null 2>&1; then
+            cp processed_lua/*.lua SpriteLink/
+            echo "Copied processed Lua files to release folder"
+        else
+            echo "No processed Lua files found"
+        fi
+        
+        echo "Release folder contents:"
+        ls -la SpriteLink/
+        
+    - name: Create ZIP archive
+      run: |
+        echo "Creating ZIP archive..."
+        zip -r SpriteLink.zip SpriteLink/
+        echo "ZIP created successfully"
+        ls -la SpriteLink.zip
+        
+    - name: Upload artifact
+      uses: actions/upload-artifact@v4
+      with:
+        name: SpriteLink
+        path: SpriteLink.zip
+        retention-days: 90\n'"$utility_content"
+                            
+                            # Find the require pattern in the line and replace just that part
+                            # This preserves variable assignments like "local json = require(...)"
+                            
+                            # Handle require with parentheses
+                            if echo "$line" | grep -qE "require[[:space:]]*\([[:space:]]*['\"]utilities\."; then
+                                new_line=$(echo "$line" | sed -E "s/require[[:space:]]*\([[:space:]]*['\"]utilities\.[^'\"]+['\"][[:space:]]*\)/$replacement/")
+                            # Handle require without parentheses  
+                            else
+                                new_line=$(echo "$line" | sed -E "s/require[[:space:]]*['\"]utilities\.[^'\"]+['\"]/$replacement/")
+                            fi
+                            
+                            echo "Replaced with inline function"
+                            echo "$new_line" >> "$output_file"
+                        else
+                            echo "Utility file not found: $utility_file - keeping original line"
+                            echo "$line" >> "$output_file"
+                        fi
+                    else
+                        echo "Could not extract utility name - keeping original line"
+                        echo "$line" >> "$output_file"
+                    fi
+                else
+                    # Line doesn't contain utilities require - copy as-is
+                    echo "$line" >> "$output_file"
+                fi
+            done < "$temp_file"
+            
+            rm -f "$temp_file"
+        }
+        
+        # Process all .lua files in the root directory
+        for lua_file in *.lua; do
+            if [[ -f "$lua_file" ]]; then
+                echo "=== Processing $lua_file ==="
+                output_file="processed_lua/$lua_file"
+                > "$output_file"  # Clear output file
+                process_lua_file "$lua_file" "$output_file"
+                echo "=== Completed $lua_file ==="
+                echo
+            fi
+        done
+        
+        echo "Lua processing completed!"
+        
+    - name: Create release folder
+      run: |
+        #!/bin/bash
+        set -e
+        
+        echo "Creating release folder structure..."
+        
+        # Create the release directory
+        mkdir -p SpriteLink
+        
+        # Copy all files except excluded ones
+        echo "Copying files to release folder..."
+        
+        # Use find to copy files, excluding specific patterns
+        find . -type f \
+          ! -path "./.git/*" \
+          ! -path "./.github/*" \
+          ! -path "./.vscode/*" \
+          ! -path "./utilities/*" \
+          ! -path "./processed_lua/*" \
+          ! -name "*.zip" \
+          ! -name "*.log" \
+          ! -name "*.tmp" \
+          ! -name "*.bak" \
+          ! -name ".*" \
+          -exec cp {} SpriteLink/ \;
+        
+        echo "Replacing root Lua files with processed versions..."
+        
+        # Replace .lua files in release folder with processed versions
+        if ls processed_lua/*.lua 1> /dev/null 2>&1; then
+            cp processed_lua/*.lua SpriteLink/
+            echo "Copied processed Lua files to release folder"
+        else
+            echo "No processed Lua files found"
+        fi
+        
+        echo "Release folder contents:"
+        ls -la SpriteLink/
+        
+    - name: Create ZIP archive
+      run: |
+        echo "Creating ZIP archive..."
+        zip -r SpriteLink.zip SpriteLink/
+        echo "ZIP created successfully"
+        ls -la SpriteLink.zip
+        
+    - name: Upload artifact
+      uses: actions/upload-artifact@v4
+      with:
+        name: SpriteLink
+        path: SpriteLink.zip
+        retention-days: 90\n'"end)()"
                             
                             # Find the require pattern in the line and replace just that part
                             # This preserves variable assignments like "local json = require(...)"
