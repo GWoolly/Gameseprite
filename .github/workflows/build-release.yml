@@ -1,94 +1,171 @@
 name: Build Release ZIP
+
 on:
   push:
     tags:
-      - "v*"       # Runs when you push a tag like v1.0.0
-  workflow_dispatch: # Allow manual trigger from the GitHub UI
+      - 'v*'
+  workflow_dispatch:
 
 jobs:
-  build-zip:
+  build:
     runs-on: ubuntu-latest
+    
     steps:
-      - name: Checkout repository
-        uses: actions/checkout@v4
-     
-      - name: Merge utility scripts into main Lua files
-        run: |
-          mkdir -p temp_processed
-
-          merge_utilities() {
-            local target_file="$1"
-            local temp_file="temp_processed/$(basename "$target_file")"
-
-            echo "-- Merged utilities for $(basename "$target_file")" > "$temp_file"
-            echo "-- Generated automatically by GitHub Actions" >> "$temp_file"
-            echo "" >> "$temp_file"
-
-            echo "-- === Main Script ===" >> "$temp_file"
-
+    - name: Checkout repository
+      uses: actions/checkout@v4
+      
+    - name: Process Lua files with utility merging
+      run: |
+        #!/bin/bash
+        set -e
+        
+        # Create temporary directory for processed files
+        mkdir -p processed_lua
+        
+        echo "Starting Lua file processing..."
+        
+        # Function to escape special characters for sed
+        escape_for_sed() {
+            printf '%s\n' "$1" | sed 's/[[\.*^$()+?{|]/\\&/g'
+        }
+        
+        # Function to process require statements in a Lua file
+        process_lua_file() {
+            local input_file="$1"
+            local output_file="$2"
+            local temp_file=$(mktemp)
+            
+            echo "Processing: $input_file -> $output_file"
+            
+            # Copy original file to temp
+            cp "$input_file" "$temp_file"
+            
+            # Process each line looking for require statements
             while IFS= read -r line; do
-              if [[ "$line" =~ require[[:space:]]*\(?[\"']utilities\.([a-zA-Z_][a-zA-Z0-9_]*)[\"']\)? ]]; then
-                local util_name="${BASH_REMATCH[1]}"
-                local util_file="utilities/${util_name}.lua"
-
-                if [ -f "$util_file" ]; then
-                  # Replace just the require(...) part with the IIFE
-                  new_line=$(echo "$line" | sed -E "s#require[[:space:]]*\(?[\"']utilities\.${util_name}[\"']\)?#(function()$(cat "$util_file")\nend)()#")
-                  echo "$new_line" >> "$temp_file"
+                # Check if line contains utilities require pattern
+                if echo "$line" | grep -qE "require[[:space:]]*[\(\'\"]utilities\."; then
+                    echo "Found require line: $line"
+                    
+                    # Extract the utility name using multiple patterns
+                    utility_name=""
+                    
+                    # Pattern 1: require("utilities.name") or require('utilities.name')
+                    if echo "$line" | grep -qE "require[[:space:]]*\([[:space:]]*['\"]utilities\."; then
+                        utility_name=$(echo "$line" | sed -nE "s/.*require[[:space:]]*\([[:space:]]*['\"]utilities\.([^'\"]+)['\"].*/\1/p")
+                    fi
+                    
+                    # Pattern 2: require'utilities.name' or require"utilities.name"
+                    if [[ -z "$utility_name" ]] && echo "$line" | grep -qE "require[[:space:]]*['\"]utilities\."; then
+                        utility_name=$(echo "$line" | sed -nE "s/.*require[[:space:]]*['\"]utilities\.([^'\"]+)['\"].*/\1/p")
+                    fi
+                    
+                    if [[ -n "$utility_name" ]]; then
+                        utility_file="utilities/${utility_name}.lua"
+                        echo "Looking for utility: $utility_file"
+                        
+                        if [[ -f "$utility_file" ]]; then
+                            echo "Found utility file: $utility_file"
+                            
+                            # Read utility content and escape it properly
+                            utility_content=$(cat "$utility_file")
+                            
+                            # Create the replacement pattern - wrap in IIFE
+                            replacement="(function()"$'\n'"$utility_content"$'\n'"end)()"
+                            
+                            # Find the require pattern in the line and replace just that part
+                            # This preserves variable assignments like "local json = require(...)"
+                            
+                            # Handle require with parentheses
+                            if echo "$line" | grep -qE "require[[:space:]]*\([[:space:]]*['\"]utilities\."; then
+                                new_line=$(echo "$line" | sed -E "s/require[[:space:]]*\([[:space:]]*['\"]utilities\.[^'\"]+['\"][[:space:]]*\)/$replacement/")
+                            # Handle require without parentheses  
+                            else
+                                new_line=$(echo "$line" | sed -E "s/require[[:space:]]*['\"]utilities\.[^'\"]+['\"]/$replacement/")
+                            fi
+                            
+                            echo "Replaced with inline function"
+                            echo "$new_line" >> "$output_file"
+                        else
+                            echo "Utility file not found: $utility_file - keeping original line"
+                            echo "$line" >> "$output_file"
+                        fi
+                    else
+                        echo "Could not extract utility name - keeping original line"
+                        echo "$line" >> "$output_file"
+                    fi
                 else
-                  echo "$line" >> "$temp_file"
+                    # Line doesn't contain utilities require - copy as-is
+                    echo "$line" >> "$output_file"
                 fi
-              else
-                echo "$line" >> "$temp_file"
-              fi
-            done < "$target_file"
-          }
-
-          # Process all .lua files in the main directory (not subdirectories)
-          for lua_file in *.lua; do
-            if [ -f "$lua_file" ]; then
-              echo "Processing $lua_file..."
-              merge_utilities "$lua_file"
+            done < "$temp_file"
+            
+            rm -f "$temp_file"
+        }
+        
+        # Process all .lua files in the root directory
+        for lua_file in *.lua; do
+            if [[ -f "$lua_file" ]]; then
+                echo "=== Processing $lua_file ==="
+                output_file="processed_lua/$lua_file"
+                > "$output_file"  # Clear output file
+                process_lua_file "$lua_file" "$output_file"
+                echo "=== Completed $lua_file ==="
+                echo
             fi
-          done
-
-      - name: Create release folder
-        run: |
-          RELEASE_NAME="SpriteLink"
-          rm -rf "$RELEASE_NAME"
-          mkdir "$RELEASE_NAME"
-
-          rsync -av ./ "$RELEASE_NAME/" \
-            --exclude ".git/" \
-            --exclude ".github/" \
-            --exclude ".gitignore" \
-            --exclude ".gitattributes" \
-            --exclude ".vscode/" \
-            --exclude "*.zip" \
-            --exclude "*.log" \
-            --exclude "*.tmp" \
-            --exclude "*.bak" \
-            --exclude "temp_processed/" \
-            --exclude "utilities/" \
-            --exclude "$RELEASE_NAME/"
-
-          # Replace main directory Lua files with merged versions
-          if [ -d "temp_processed" ]; then
-            for merged_file in temp_processed/*.lua; do
-              if [ -f "$merged_file" ]; then
-                cp "$merged_file" "$RELEASE_NAME/"
-              fi
-            done
-          fi
-
-          rm -rf temp_processed
-
-      - name: Create ZIP artifact
-        run: |
-          zip -r "${RELEASE_NAME}.zip" "$RELEASE_NAME"
-
-      - name: Upload artifact
-        uses: actions/upload-artifact@v4
-        with:
-          name: SpriteLink
-          path: SpriteLink.zip
+        done
+        
+        echo "Lua processing completed!"
+        
+    - name: Create release folder
+      run: |
+        #!/bin/bash
+        set -e
+        
+        echo "Creating release folder structure..."
+        
+        # Create the release directory
+        mkdir -p SpriteLink
+        
+        # Copy all files except excluded ones
+        echo "Copying files to release folder..."
+        
+        # Use find to copy files, excluding specific patterns
+        find . -type f \
+          ! -path "./.git/*" \
+          ! -path "./.github/*" \
+          ! -path "./.vscode/*" \
+          ! -path "./utilities/*" \
+          ! -path "./processed_lua/*" \
+          ! -name "*.zip" \
+          ! -name "*.log" \
+          ! -name "*.tmp" \
+          ! -name "*.bak" \
+          ! -name ".*" \
+          -exec cp {} SpriteLink/ \;
+        
+        echo "Replacing root Lua files with processed versions..."
+        
+        # Replace .lua files in release folder with processed versions
+        if ls processed_lua/*.lua 1> /dev/null 2>&1; then
+            cp processed_lua/*.lua SpriteLink/
+            echo "Copied processed Lua files to release folder"
+        else
+            echo "No processed Lua files found"
+        fi
+        
+        echo "Release folder contents:"
+        ls -la SpriteLink/
+        
+    - name: Create ZIP archive
+      run: |
+        echo "Creating ZIP archive..."
+        zip -r SpriteLink.zip SpriteLink/
+        echo "ZIP created successfully"
+        ls -la SpriteLink.zip
+        
+    - name: Upload artifact
+      uses: actions/upload-artifact@v4
+      with:
+        name: SpriteLink
+        path: SpriteLink.zip
+        retention-days: 90
